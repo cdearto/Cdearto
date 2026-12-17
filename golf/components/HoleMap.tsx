@@ -1,0 +1,142 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { type Feature, type Hole, getHole, getShapes } from "@/lib/golfkit";
+import { type XY, holeProjector } from "@/lib/geo";
+
+interface Shapes {
+  hole: Hole;
+  fairway: Feature[];
+  green: Feature[];
+  bunkers: Feature[];
+  water: Feature[];
+  tees: Feature[];
+}
+
+type State =
+  | { kind: "loading" }
+  | { kind: "ready"; shapes: Shapes }
+  | { kind: "error"; message: string };
+
+function rings(f: Feature): number[][][] {
+  return f.geometry.type === "Polygon" ? f.geometry.coordinates : f.geometry.coordinates.flat();
+}
+
+export function HoleMap({ courseId, hole }: { courseId: string; hole: number }) {
+  const [state, setState] = useState<State>({ kind: "loading" });
+
+  useEffect(() => {
+    let cancelled = false;
+    setState({ kind: "loading" });
+    getHole(courseId, hole)
+      .then(async (h) => {
+        const [fairway, green, bunkers, water, tees] = await Promise.all([
+          getShapes("get_fairway", courseId, hole),
+          getShapes("get_green_shape", courseId, hole),
+          getShapes("get_bunkers", courseId, hole),
+          getShapes("get_water", courseId, hole),
+          getShapes("get_tee_boxes", courseId, hole),
+        ]);
+        if (!cancelled) {
+          setState({ kind: "ready", shapes: { hole: h, fairway, green, bunkers, water, tees } });
+        }
+      })
+      .catch((e: Error) => !cancelled && setState({ kind: "error", message: e.message }));
+    return () => {
+      cancelled = true;
+    };
+  }, [courseId, hole]);
+
+  if (state.kind === "loading") {
+    return <div className="hole-map hole-map-empty muted">Loading hole {hole}…</div>;
+  }
+  if (state.kind === "error") {
+    return <div className="hole-map hole-map-empty muted">{state.message}</div>;
+  }
+
+  const { hole: h, fairway, green, bunkers, water, tees } = state.shapes;
+  const project = holeProjector(h.tee, h.green.center);
+  const pt = (p: { latitude: number; longitude: number }) => project(p.longitude, p.latitude);
+
+  const path = (f: Feature) =>
+    rings(f)
+      .map((ring) => "M" + ring.map(([lng, lat]) => project(lng, lat).map((n) => n.toFixed(1)).join(" ")).join("L") + "Z")
+      .join("");
+
+  // Frame the playing corridor. Water is left out of the bounds because a
+  // mapped ocean or lake can be many times the size of the hole.
+  const framed: XY[] = [
+    pt(h.tee),
+    pt(h.green.front),
+    pt(h.green.back),
+    ...h.centerline.map(pt),
+    ...[...fairway, ...green, ...bunkers, ...tees].flatMap((f) =>
+      rings(f).flatMap((r) => r.map(([lng, lat]) => project(lng, lat))),
+    ),
+  ];
+  const xs = framed.map((p) => p[0]);
+  const ys = framed.map((p) => p[1]);
+  const pad = 22;
+  const minX = Math.min(...xs) - pad;
+  const minY = Math.min(...ys) - pad;
+  const w = Math.max(...xs) - minX + pad;
+  const ht = Math.max(...ys) - minY + pad;
+  const unit = Math.max(w, ht) / 100;
+
+  const line = h.centerline.map(pt);
+  const [fx, fy] = pt(h.green.center);
+  const [tx, ty] = pt(h.tee);
+  const nothingMapped = fairway.length + green.length + bunkers.length + tees.length === 0;
+
+  return (
+    <figure className="hole-map">
+      <svg
+        viewBox={`${minX.toFixed(1)} ${minY.toFixed(1)} ${w.toFixed(1)} ${ht.toFixed(1)}`}
+        role="img"
+        aria-label={`Map of hole ${hole}, drawn playing up the page from tee to green`}
+        preserveAspectRatio="xMidYMid meet"
+      >
+        <rect x={minX} y={minY} width={w} height={ht} className="m-rough" />
+        {water.map((f, i) => <path key={`w${i}`} d={path(f)} className="m-water" fillRule="evenodd" />)}
+        {fairway.map((f, i) => <path key={`f${i}`} d={path(f)} className="m-fairway" fillRule="evenodd" />)}
+        {tees.map((f, i) => <path key={`t${i}`} d={path(f)} className="m-tee" fillRule="evenodd" />)}
+        {green.map((f, i) => <path key={`g${i}`} d={path(f)} className="m-green" fillRule="evenodd" />)}
+        {bunkers.map((f, i) => <path key={`b${i}`} d={path(f)} className="m-bunker" fillRule="evenodd" />)}
+        <polyline
+          points={line.map((p) => p.map((n) => n.toFixed(1)).join(",")).join(" ")}
+          className="m-line"
+          strokeWidth={unit * 0.45}
+          strokeDasharray={`${unit * 1.6} ${unit * 1.6}`}
+        />
+        <circle cx={tx} cy={ty} r={unit * 1.3} className="m-teedot" strokeWidth={unit * 0.4} />
+        <g transform={`translate(${fx} ${fy})`}>
+          <circle r={unit * 0.7} className="m-cup" />
+          <path d={`M0 0V${-unit * 6}`} className="m-pin" strokeWidth={unit * 0.45} />
+          <path d={`M0 ${-unit * 6}l${unit * 3.6} ${unit * 1.3}L0 ${-unit * 3.4}Z`} className="m-flag" />
+        </g>
+      </svg>
+      <figcaption>
+        {nothingMapped
+          ? "Only the tee-to-green line is mapped for this hole. "
+          : "Playing up the page. "}
+        © OpenStreetMap contributors
+      </figcaption>
+    </figure>
+  );
+}
+
+export function useHoleFacts(courseId: string, hole: number) {
+  const [facts, setFacts] = useState<Hole | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    setFacts(null);
+    getHole(courseId, hole).then(
+      (h) => !cancelled && setFacts(h),
+      () => undefined,
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [courseId, hole]);
+  return facts;
+}
