@@ -1,4 +1,4 @@
-// Arccos round import and stats.
+// Rounds, shots and stats: rounds tracked in Yardage and rounds imported from Arccos.
 //
 // Arccos has no public export, so this reads the JSON files written by the
 // community exporter (github.com/skhavari/arccos-export): `rounds.json` (round
@@ -11,11 +11,14 @@ const YD_PER_M = 1.0936133;
 export type P = [number, number]; // [latitude, longitude]
 
 export interface AShot {
-  club: number | null; // Arccos clubType
+  club: number | null; // Arccos clubType id (the same ids are used for tracked rounds)
   s: P;
-  e: P;
+  e: P | null; // null on a tracked round's last shot before putting
   pen: number;
   sand: boolean;
+  tags?: string[]; // what happened: "Chunk", "Tree", ...
+  d?: number; // yards to the pin at the start (tracked rounds; Arccos rounds use the pin position)
+  len?: number; // yards hit (tracked rounds)
 }
 
 export interface AHole {
@@ -26,6 +29,8 @@ export interface AHole {
   fw: "hit" | "left" | "right" | null;
   pin: P | null;
   shots: AShot[];
+  ownPutts?: boolean; // tracked round: putts are a count, not entries in `shots`
+  puttFt?: number | null; // tracked round: length of the first putt, in feet
 }
 
 export interface ARound {
@@ -36,7 +41,22 @@ export interface ARound {
   par: number | null;
   overUnder: number | null;
   holes: AHole[];
+  source?: "yardage"; // absent = imported from Arccos
+  gkCourseId?: string; // tracked rounds know their GolfKit course
+  tee?: string;
 }
+
+/** Yards from where a shot was played to the pin, when known. */
+export const toPin = (h: AHole, s: AShot): number | null =>
+  s.d ?? (h.pin ? yards(s.s, h.pin) : null);
+
+/** Yards a shot travelled, when known. */
+export const shotLength = (s: AShot): number | null =>
+  s.len ?? (s.e ? yards(s.s, s.e) : null);
+
+/** Index of the first putt in `shots` (shots.length when putts aren't listed). */
+export const firstPuttIndex = (h: AHole) =>
+  h.ownPutts ? h.shots.length : Math.max(0, h.shots.length - h.putts);
 
 // ---------- parsing ----------
 
@@ -188,8 +208,31 @@ export async function loadRounds(): Promise<ARound[]> {
     .sort((a, b) => b.date.localeCompare(a.date));
 }
 
+export async function saveRound(r: ARound): Promise<void> {
+  await tx("rounds", "readwrite", (s) => s.put(r));
+}
+
+export async function deleteRound(id: number): Promise<void> {
+  await tx("rounds", "readwrite", (s) => s.delete(id));
+}
+
+export const getRound = (id: number) =>
+  tx<ARound | undefined>("rounds", "readonly", (s) => s.get(id));
+
 export async function saveParsed(p: Parsed): Promise<void> {
   if (p.rounds.length) {
+    // Re-importing a round must not wipe the notes added to its shots here.
+    const old = new Map((await tx<ARound[]>("rounds", "readonly", (s) => s.getAll())).map((r) => [r.id, r]));
+    for (const r of p.rounds) {
+      const prev = old.get(r.id);
+      if (!prev) continue;
+      for (const h of r.holes) {
+        const ph = prev.holes.find((x) => x.n === h.n);
+        if (ph && ph.shots.length === h.shots.length) {
+          h.shots.forEach((sh, i) => ph.shots[i].tags?.length && (sh.tags = ph.shots[i].tags));
+        }
+      }
+    }
     await tx("rounds", "readwrite", (s) => {
       p.rounds.forEach((r) => s.put(r));
     });
@@ -263,19 +306,33 @@ export type SG = Record<SGCategory, number>;
 
 const zeroSG = (): SG => ({ Driving: 0, Approach: 0, "Short game": 0, Putting: 0 });
 
-/** Par guessed from tee-to-pin distance; the export has no per-hole par. */
+/** Par guessed from tee-to-pin distance; neither source stores per-hole par. */
 function likelyPar(h: AHole): number | null {
-  if (!h.pin || !h.shots.length) return null;
-  const d = yards(h.shots[0].s, h.pin);
+  const d = h.shots.length ? toPin(h, h.shots[0]) : null;
+  if (d == null) return null;
   return d <= 245 ? 3 : d <= 470 ? 4 : 5;
 }
 
-function holeSG(h: AHole): SG | null {
-  if (!h.pin || !h.shots.length) return null;
-  const sg = zeroSG();
+export interface ShotSG {
+  gained: number;
+  cat: SGCategory;
+}
+
+/**
+ * Strokes gained for each entry in `shots`, plus putting as one figure when
+ * putts are only a count. Null when the hole lacks the positions needed.
+ */
+export function shotSG(h: AHole): { shots: ShotSG[]; putting: number } | null {
   const n = h.shots.length;
-  const firstPutt = Math.max(0, n - h.putts);
+  if (!n) return null;
+  const firstPutt = firstPuttIndex(h);
   const par = likelyPar(h);
+  const dist: number[] = [];
+  for (const s of h.shots) {
+    const d = toPin(h, s);
+    if (d == null) return null;
+    dist.push(d);
+  }
   const lieOf = (i: number): Lie =>
     i === 0 ? "tee"
     : i >= firstPutt ? "green"
@@ -283,23 +340,37 @@ function holeSG(h: AHole): SG | null {
     : i === 1 && h.fw === "hit" ? "fairway"
     : "rough";
   const exp = (i: number) => {
-    const d = yards(h.shots[i].s, h.pin!);
     const lie = lieOf(i);
     // The tee table starts at 100 yd; a short par 3 reads better off the fairway table.
-    if (lie === "green") return expected("green", d * 3);
-    return expected(lie === "tee" && d < 100 ? "fairway" : lie, d);
+    if (lie === "green") return expected("green", dist[i] * 3);
+    return expected(lie === "tee" && dist[i] < 100 ? "fairway" : lie, dist[i]);
   };
-  for (let i = 0; i < n; i++) {
-    const gained = exp(i) - (i + 1 < n ? exp(i + 1) : 0) - 1 - h.shots[i].pen;
+  // What's left after the last listed shot: nothing if it went in, otherwise the putts.
+  let after = 0;
+  let putting = 0;
+  if (h.ownPutts && h.putts > 0) {
+    if (h.puttFt == null) return null;
+    after = expected("green", h.puttFt);
+    putting = after - h.putts;
+  }
+  const shots = h.shots.map((s, i): ShotSG => {
     const lie = lieOf(i);
-    const start = yards(h.shots[i].s, h.pin);
     const cat: SGCategory =
       lie === "green" ? "Putting"
       : lie === "tee" && par != null && par >= 4 ? "Driving"
-      : start <= 50 ? "Short game"
+      : dist[i] <= 50 ? "Short game"
       : "Approach";
-    sg[cat] += gained;
-  }
+    return { gained: exp(i) - (i + 1 < n ? exp(i + 1) : after) - 1 - s.pen, cat };
+  });
+  return { shots, putting };
+}
+
+function holeSG(h: AHole): SG | null {
+  const r = shotSG(h);
+  if (!r) return null;
+  const sg = zeroSG();
+  r.shots.forEach((x) => (sg[x.cat] += x.gained));
+  sg.Putting += r.putting;
   return sg;
 }
 
@@ -399,6 +470,13 @@ const CLUB_NAMES: Record<number, string> = {
 };
 const PUTTERS = new Set([12, 14]);
 
+/** Clubs offered when tracking a round, as [clubType id, name]. */
+export const BAG: [number, string][] = [
+  [1, "Driver"], [2, "3 Wood"], [3, "5 Wood"], [4, "Hybrid"], [5, "4 Iron"], [6, "5 Iron"],
+  [7, "6 Iron"], [8, "7 Iron"], [9, "8 Iron"], [10, "9 Iron"], [11, "Pitching Wedge"],
+  [44, "50° Wedge"], [42, "54° Wedge"], [45, "58° Wedge"],
+];
+
 export const clubName = (type: number, custom: Record<number, string> = {}) =>
   custom[type] || CLUB_NAMES[type] || `Club type ${type}`;
 
@@ -415,13 +493,15 @@ export function clubDistances(rounds: ARound[]): ClubRow[] {
   const by = new Map<number, number[]>();
   for (const r of rounds) {
     for (const h of r.holes) {
-      const firstPutt = h.shots.length - h.putts;
+      const firstPutt = firstPuttIndex(h);
       h.shots.forEach((s, i) => {
         if (s.club == null || PUTTERS.has(s.club) || i >= firstPutt || s.pen) return;
         if (s.club === 1 && i !== 0) return; // driver: tee shots only
-        if (h.pin && yards(s.s, h.pin) <= 50) return;
-        const d = yards(s.s, s.e);
-        if (d < 30 || d > 450) return;
+        const from = toPin(h, s);
+        if (from != null && from <= 50) return;
+        if (s.tags?.some((t) => MISHITS.has(t))) return; // a topped 7 iron isn't your 7 iron distance
+        const d = shotLength(s);
+        if (d == null || d < 30 || d > 450) return;
         by.set(s.club, [...(by.get(s.club) ?? []), d]);
       });
     }
@@ -434,6 +514,65 @@ export function clubDistances(rounds: ARound[]): ClubRow[] {
     })
     .filter((c) => c.shots >= 3)
     .sort((a, b) => b.typical - a.typical);
+}
+
+// ---------- what happened on a shot ----------
+
+export const TAG_GROUPS: { label: string; tags: string[] }[] = [
+  { label: "Contact", tags: ["Chunk", "Thin", "Top", "Shank", "Toe", "Heel", "Sky"] },
+  { label: "Direction", tags: ["Slice", "Hook", "Push", "Pull"] },
+  { label: "Trouble", tags: ["Tree", "Bunker", "Water", "Out of bounds", "Lost ball", "Bad lie"] },
+  { label: "Decision", tags: ["Wrong club", "Bad aim", "Rushed", "Wind"] },
+  { label: "Result", tags: ["Good shot", "Short", "Long"] },
+];
+const MISHITS = new Set(["Chunk", "Thin", "Top", "Shank", "Sky"]);
+
+export interface TagRow {
+  tag: string;
+  shots: number;
+  per18: number;
+  avgGained: number | null; // strokes gained per shot with this tag
+  club: number | null; // club it happens with most
+}
+
+/** How often each tag comes up, what it costs, and which club it happens with. */
+export function tagStats(rounds: ARound[]): { rows: TagRow[]; tagged: number; total: number } {
+  const by = new Map<string, { shots: number; gained: number; gainedN: number; clubs: Map<number, number> }>();
+  let tagged = 0;
+  let total = 0;
+  let holes = 0;
+  for (const r of rounds) {
+    for (const h of r.holes) {
+      holes++;
+      const sg = shotSG(h);
+      h.shots.forEach((s, i) => {
+        if (i >= firstPuttIndex(h)) return;
+        total++;
+        if (!s.tags?.length) return;
+        tagged++;
+        for (const t of s.tags) {
+          const row = by.get(t) ?? { shots: 0, gained: 0, gainedN: 0, clubs: new Map() };
+          row.shots++;
+          if (sg) {
+            row.gained += sg.shots[i].gained;
+            row.gainedN++;
+          }
+          if (s.club != null) row.clubs.set(s.club, (row.clubs.get(s.club) ?? 0) + 1);
+          by.set(t, row);
+        }
+      });
+    }
+  }
+  const rows = [...by.entries()]
+    .map(([tag, v]): TagRow => ({
+      tag,
+      shots: v.shots,
+      per18: holes ? (v.shots / holes) * 18 : 0,
+      avgGained: v.gainedN ? v.gained / v.gainedN : null,
+      club: [...v.clubs.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null,
+    }))
+    .sort((a, b) => b.shots - a.shots);
+  return { rows, tagged, total };
 }
 
 // ---------- matching Arccos courses to GolfKit ----------

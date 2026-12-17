@@ -9,12 +9,14 @@ import {
   clearAll,
   clubDistances,
   clubName,
+  deleteRound,
   getMeta,
   loadRounds,
   parseFiles,
   roundStats,
   saveParsed,
   setMeta,
+  tagStats,
 } from "@/lib/arccos";
 import { matchCourse } from "@/lib/match";
 
@@ -87,11 +89,11 @@ export default function StatsPage() {
   }
 
   async function removeAll() {
-    if (!confirm("Delete all imported Arccos rounds from this browser?")) return;
+    if (!confirm("Delete every round, tracked and imported, from this browser?")) return;
     await clearAll();
     setRounds([]);
     setNames({});
-    setMessage({ text: "Arccos data deleted from this browser." });
+    setMessage({ text: "All rounds deleted from this browser." });
   }
 
   async function openCourse(r: ARound) {
@@ -113,6 +115,13 @@ export default function StatsPage() {
   const shown = useMemo(() => (rounds ?? []).slice(0, range), [rounds, range]);
   const totals = useMemo(() => career(shown), [shown]);
   const clubs = useMemo(() => clubDistances(shown), [shown]);
+  const tags = useMemo(() => tagStats(shown), [shown]);
+
+  async function removeRound(r: ARound) {
+    if (!confirm(`Delete the round at ${r.courseName} on ${fmtDate(r.date)}?`)) return;
+    await deleteRound(r.id).catch(() => undefined);
+    setRounds((rs) => (rs ?? []).filter((x) => x.id !== r.id));
+  }
   const sgMax = totals.sgPer18
     ? Math.max(1, ...SG_CATEGORIES.map((c) => Math.abs(totals.sgPer18![c])))
     : 1;
@@ -126,14 +135,14 @@ export default function StatsPage() {
       <header className="course-head">
         <h1>My stats</h1>
         <p className="lede">
-          Bring in your Arccos rounds to see scoring, strokes gained and club distances, and
-          your shots drawn on each hole map.
+          Rounds you track here and rounds you bring in from Arccos, together: scoring, strokes
+          gained, club distances, and what goes wrong on your misses.
         </p>
       </header>
 
       <section className="panel" aria-labelledby="import-title">
         <div className="panel-head">
-          <h2 id="import-title">{empty ? "Import from Arccos" : "Arccos data"}</h2>
+          <h2 id="import-title">Import from Arccos</h2>
           {!empty && (
             <span className="muted">
               {rounds.length} {rounds.length === 1 ? "round" : "rounds"} in this browser
@@ -163,7 +172,7 @@ export default function StatsPage() {
             </button>
             {!empty && (
               <button type="button" className="btn btn-quiet" disabled={busy} onClick={removeAll}>
-                Delete Arccos data
+                Delete all rounds
               </button>
             )}
           </div>
@@ -268,6 +277,55 @@ export default function StatsPage() {
             )}
           </section>
 
+          <section className="panel" aria-labelledby="miss-title">
+            <div className="panel-head">
+              <h2 id="miss-title">What happened on your shots</h2>
+              {tags.total > 0 && (
+                <span className="muted">
+                  Notes on {tags.tagged} of {tags.total} shots
+                </span>
+              )}
+            </div>
+            {tags.rows.length ? (
+              <>
+                <div className="table-scroll">
+                  <table className="data">
+                    <thead>
+                      <tr>
+                        <th scope="col">Reason</th>
+                        <th scope="col" className="num">Shots</th>
+                        <th scope="col" className="num">Per 18 holes</th>
+                        <th scope="col" className="num">Strokes each</th>
+                        <th scope="col">Mostly with</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {tags.rows.map((t) => (
+                        <tr key={t.tag}>
+                          <th scope="row">{t.tag}</th>
+                          <td className="num strong">{t.shots}</td>
+                          <td className="num">{t.per18.toFixed(1)}</td>
+                          <td className="num">{t.avgGained != null ? signed(t.avgGained, 2) : "—"}</td>
+                          <td>{t.club != null ? clubName(t.club, names) : "—"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <p className="muted small">
+                  Strokes each is the average strokes gained on shots with that note, so the most
+                  negative rows are costing you the most per shot. Per 18 holes counts every
+                  round shown, including ones without notes.
+                </p>
+              </>
+            ) : (
+              <p className="muted">
+                No notes yet. Track a round from a course page, or open a round with “See on course”,
+                and say what happened on a shot: chunk, top, tree, wrong club.
+              </p>
+            )}
+          </section>
+
           <section className="panel" aria-labelledby="clubs-title">
             <div className="panel-head">
               <h2 id="clubs-title">Club distances</h2>
@@ -341,7 +399,10 @@ export default function StatsPage() {
                     return (
                       <tr key={r.id}>
                         <td className="nowrap">{fmtDate(r.date)}</td>
-                        <th scope="row">{r.courseName}</th>
+                        <th scope="row">
+                          {r.courseName}
+                          {r.source === "yardage" && <span className="tag tag-green tag-inline">Tracked here</span>}
+                        </th>
                         <td className="num strong">
                           {s.score}
                           {s.toPar != null && <span className="muted"> ({s.toPar === 0 ? "E" : signed(s.toPar, 0)})</span>}
@@ -355,6 +416,11 @@ export default function StatsPage() {
                           <button type="button" className="btn btn-small" disabled={opening != null} onClick={() => openCourse(r)}>
                             {opening === r.id ? "Finding…" : "See on course"}
                           </button>
+                          {r.source === "yardage" && (
+                            <button type="button" className="btn btn-small btn-quiet" onClick={() => removeRound(r)}>
+                              Delete
+                            </button>
+                          )}
                         </td>
                       </tr>
                     );

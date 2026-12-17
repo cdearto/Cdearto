@@ -23,16 +23,19 @@ function rings(f: Feature): number[][][] {
 }
 
 /** One played hole: its shots in order, as [latitude, longitude] pairs. */
-export type Track = { s: [number, number]; e: [number, number]; putt: boolean }[];
+export type Track = { s: [number, number]; e: [number, number] | null; putt: boolean }[];
 
 export function HoleMap({
   courseId,
   hole,
   tracks = [],
+  onPick,
 }: {
   courseId: string;
   hole: number;
   tracks?: Track[];
+  /** When set, tapping the map reports that spot as [latitude, longitude]. */
+  onPick?: (at: [number, number]) => void;
 }) {
   const [state, setState] = useState<State>({ kind: "loading" });
 
@@ -87,7 +90,11 @@ export function HoleMap({
   ];
   // Shots can stray well off the hole, so only let them widen the frame a little.
   const reach = Math.hypot(...pt(h.green.center)) * 0.35 + 40;
-  const shotPts = tracks.flatMap((t) => t.flatMap((sh) => [project(sh.s[1], sh.s[0]), project(sh.e[1], sh.e[0])]));
+  // A shot with no recorded finish (the last one before putting) is drawn to the green.
+  const endOf = (sh: Track[number]) => sh.e ?? [h.green.center.latitude, h.green.center.longitude];
+  const shotPts = tracks.flatMap((t) =>
+    t.flatMap((sh) => [project(sh.s[1], sh.s[0]), project(endOf(sh)[1], endOf(sh)[0])]),
+  );
   const [bx0, bx1, by0, by1] = [
     Math.min(...framed.map((p) => p[0])) - reach,
     Math.max(...framed.map((p) => p[0])) + reach,
@@ -116,6 +123,17 @@ export function HoleMap({
         role="img"
         aria-label={`Map of hole ${hole}, drawn playing up the page from tee to green`}
         preserveAspectRatio="xMidYMid meet"
+        className={onPick ? "pickable" : undefined}
+        onClick={
+          onPick &&
+          ((e) => {
+            const svg = e.currentTarget;
+            const m = svg.getScreenCTM();
+            if (!m) return;
+            const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(m.inverse());
+            onPick(project.inverse(p.x, p.y));
+          })
+        }
       >
         <rect x={minX} y={minY} width={w} height={ht} className="m-rough" />
         {water.map((f, i) => <path key={`w${i}`} d={path(f)} className="m-water" fillRule="evenodd" />)}
@@ -134,12 +152,12 @@ export function HoleMap({
           <g key={`s${ti}`}>
             {t.map((sh, i) => {
               const [x1, y1] = project(sh.s[1], sh.s[0]);
-              const [x2, y2] = project(sh.e[1], sh.e[0]);
+              const [x2, y2] = project(endOf(sh)[1], endOf(sh)[0]);
               return (
                 <g key={i}>
                   <line x1={x1} y1={y1} x2={x2} y2={y2} className="m-shot-case" strokeWidth={unit * (sh.putt ? 0.5 : 0.95)} />
                   <line x1={x1} y1={y1} x2={x2} y2={y2} className="m-shot" strokeWidth={unit * (sh.putt ? 0.22 : 0.45)} />
-                  {!sh.putt && <circle cx={x2} cy={y2} r={unit * 0.85} className="m-shot-dot" strokeWidth={unit * 0.3} />}
+                  {!sh.putt && <circle cx={x1} cy={y1} r={unit * 0.85} className="m-shot-dot" strokeWidth={unit * 0.3} />}
                 </g>
               );
             })}
@@ -155,7 +173,7 @@ export function HoleMap({
         {nothingMapped
           ? "Only the tee-to-green line is mapped for this hole. "
           : "Playing up the page. "}
-        {tracks.length > 0 && "White lines are your Arccos shots. "}
+        {tracks.length > 0 && "White lines are your shots. "}
         © OpenStreetMap contributors
       </figcaption>
     </figure>

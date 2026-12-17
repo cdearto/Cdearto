@@ -135,9 +135,14 @@ function writeCache(key: string, data: unknown) {
   }
 }
 
-export async function call<T>(tool: string, args: Record<string, unknown>): Promise<T> {
+export async function call<T>(
+  tool: string,
+  args: Record<string, unknown>,
+  opts: { cache?: boolean } = {},
+): Promise<T> {
   const key = `gk:${tool}:${JSON.stringify(args)}`;
-  const cached = readCache<T>(key);
+  const useCache = opts.cache !== false;
+  const cached = useCache ? readCache<T>(key) : undefined;
   if (cached !== undefined) return cached;
 
   const pending = inflight.get(key);
@@ -157,7 +162,7 @@ export async function call<T>(tool: string, args: Record<string, unknown>): Prom
         res.status,
       );
     }
-    writeCache(key, json.data);
+    if (useCache) writeCache(key, json.data);
     return json.data as T;
   })();
   inflight.set(key, p);

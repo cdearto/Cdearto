@@ -11,6 +11,7 @@ export const getMatches = () => getMeta<Record<string, string>>("matches", {});
  * first, falling back to a name search. The link is remembered.
  */
 export async function matchCourse(r: ARound): Promise<string | null> {
+  if (r.gkCourseId) return r.gkCourseId;
   const matches = await getMatches();
   const key = matchKey(r);
   if (matches[key]) return matches[key];
@@ -35,3 +36,7 @@ export async function matchCourse(r: ARound): Promise<string | null> {
   await setMeta("matches", { ...(await getMatches()), [key]: best.c.id });
   return best.c.id;
 }
+
+/** Whether a round was played on the given GolfKit course. */
+export const playedOn = (r: ARound, courseId: string, matches: Record<string, string>) =>
+  r.gkCourseId === courseId || (!r.gkCourseId && matches[matchKey(r)] === courseId);

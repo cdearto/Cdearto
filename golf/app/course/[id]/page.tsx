@@ -3,8 +3,9 @@
 import Link from "next/link";
 import { use, useEffect, useMemo, useState } from "react";
 import { HoleMap, type Track, useHoleFacts } from "@/components/HoleMap";
-import { type ARound, loadRounds, roundStats } from "@/lib/arccos";
-import { getMatches, matchKey } from "@/lib/match";
+import { ShotList } from "@/components/ShotList";
+import { type ARound, loadRounds, roundStats, saveRound } from "@/lib/arccos";
+import { getMatches, playedOn } from "@/lib/match";
 import { Scorecard } from "@/components/Scorecard";
 import {
   type Course,
@@ -68,7 +69,7 @@ export default function CoursePage({ params }: { params: Promise<{ id: string }>
     Promise.all([loadRounds(), getMatches()]).then(
       ([rounds, matches]) => {
         if (cancelled) return;
-        const here = rounds.filter((r) => matches[matchKey(r)] === id);
+        const here = rounds.filter((r) => playedOn(r, id, matches));
         setMyRounds(here);
         const asked = Number(new URLSearchParams(window.location.search).get("round"));
         setShown(here.some((r) => r.id === asked) ? asked : here.length ? "all" : null);
@@ -155,13 +156,21 @@ export default function CoursePage({ params }: { params: Promise<{ id: string }>
     save(`yardage:round:${id}:${teeKey(tee)}`, next);
   }
 
+  // The round whose shots are listed under the map (only when one round is picked).
+  const focusRound = typeof shown === "number" ? myRounds.find((r) => r.id === shown) ?? null : null;
+
+  function updateRound(next: ARound) {
+    setMyRounds((rs) => rs.map((r) => (r.id === next.id ? next : r)));
+    saveRound(next).catch(() => undefined);
+  }
+
   const tracks: Track[] =
     selected == null || shown == null
       ? []
       : myRounds
           .filter((r) => shown === "all" || r.id === shown)
           .flatMap((r) => r.holes.filter((h) => h.n === selected))
-          .map((h) => h.shots.map((s, i) => ({ s: s.s, e: s.e, putt: i >= h.shots.length - h.putts })));
+          .map((h) => h.shots.map((s, i) => ({ s: s.s, e: s.e, putt: !h.ownPutts && i >= h.shots.length - h.putts })));
 
   function clearRound() {
     if (!tee) return;
@@ -358,7 +367,7 @@ export default function CoursePage({ params }: { params: Promise<{ id: string }>
       {myRounds.length > 0 && (
         <section className="panel" aria-labelledby="arccos-title">
           <div className="panel-head">
-            <h2 id="arccos-title">Your Arccos rounds here</h2>
+            <h2 id="arccos-title">Your rounds here</h2>
             {course.holeGeometryAvailable && (
               <label className="field">
                 <span>Shots on hole maps</span>
@@ -429,6 +438,9 @@ export default function CoursePage({ params }: { params: Promise<{ id: string }>
         <section className="panel" aria-labelledby="holes-title">
           <div className="panel-head">
             <h2 id="holes-title">Hole maps</h2>
+            <Link href={`/play/${id}`} className="btn btn-primary btn-link">
+              Track a round
+            </Link>
           </div>
           <div className="hole-picker" role="group" aria-label="Choose a hole">
             {holeNumbers.map((n) => (
@@ -453,6 +465,8 @@ export default function CoursePage({ params }: { params: Promise<{ id: string }>
               strokes={strokes}
               teeName={tee?.name ?? null}
               tracks={tracks}
+              round={focusRound}
+              onRound={updateRound}
             />
           )}
         </section>
@@ -470,8 +484,12 @@ function HoleDetail({
   strokes,
   teeName,
   tracks,
+  round,
+  onRound,
 }: {
   tracks: Track[];
+  round: ARound | null;
+  onRound: (r: ARound) => void;
   courseId: string;
   hole: number;
   card: Card | null;
@@ -481,6 +499,7 @@ function HoleDetail({
   const facts = useHoleFacts(courseId, hole);
   const onCard = card?.holes.find((h) => h.number === hole);
   const s = strokes?.[hole];
+  const played = round?.holes.find((h) => h.n === hole);
   return (
     <div className="hole-detail">
       <HoleMap courseId={courseId} hole={hole} tracks={tracks} />
@@ -530,6 +549,28 @@ function HoleDetail({
           <li><i className="k k-water" />Water</li>
           <li><i className="k k-tee" />Tee box</li>
         </ul>
+        {round && played && (
+          <div className="hole-shots">
+            <h4>
+              Your shots · {new Date(round.date).toLocaleDateString()}
+              <span className="muted"> · scored {played.score}</span>
+            </h4>
+            <ShotList
+              hole={played}
+              onChange={(i, shot) =>
+                onRound({
+                  ...round,
+                  holes: round.holes.map((h) =>
+                    h.n === hole ? { ...h, shots: h.shots.map((x, j) => (j === i ? shot : x)) } : h,
+                  ),
+                })
+              }
+            />
+          </div>
+        )}
+        {!round && tracks.length > 0 && (
+          <p className="muted small hole-shots">Pick one round under “Shots on hole maps” to note what happened on each shot.</p>
+        )}
       </div>
     </div>
   );

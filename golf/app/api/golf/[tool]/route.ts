@@ -17,6 +17,14 @@ const ALLOWED = new Set([
   "get_bunkers",
   "get_water",
   "get_tee_boxes",
+  // Reading and deleting swing analyses. Starting one (the paid step) goes
+  // through /api/swing, which has its own limits.
+  "get_swing_status",
+  "get_swing_score",
+  "get_swing_findings",
+  "get_swing_coaching",
+  "get_swing_frames",
+  "delete_swing_analysis",
 ]);
 
 // Small per-client limiter so one visitor can't burn the key's 60/min quota.
@@ -82,7 +90,7 @@ export async function POST(
       },
       body: JSON.stringify(body),
       cache: "no-store",
-      signal: AbortSignal.timeout(20_000),
+      signal: AbortSignal.timeout(30_000),
     });
   } catch {
     return fail(502, "upstream_unreachable", "Couldn't reach GolfKit. Try again.");
