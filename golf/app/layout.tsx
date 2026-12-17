@@ -30,6 +30,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             </svg>
             Yardage
           </Link>
+          <nav aria-label="Main">
+            <Link href="/">Courses</Link>
+            <Link href="/stats">My stats</Link>
+          </nav>
         </header>
         <main className="page">{children}</main>
         <footer className="site-footer">
@@ -39,7 +43,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>
             , ODbL.
           </p>
-          <p>Your scores stay in this browser.</p>
+          <p>Your scores and Arccos rounds stay in this browser.</p>
         </footer>
       </body>
     </html>

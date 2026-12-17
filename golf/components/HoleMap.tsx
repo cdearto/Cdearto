@@ -22,7 +22,18 @@ function rings(f: Feature): number[][][] {
   return f.geometry.type === "Polygon" ? f.geometry.coordinates : f.geometry.coordinates.flat();
 }
 
-export function HoleMap({ courseId, hole }: { courseId: string; hole: number }) {
+/** One played hole: its shots in order, as [latitude, longitude] pairs. */
+export type Track = { s: [number, number]; e: [number, number]; putt: boolean }[];
+
+export function HoleMap({
+  courseId,
+  hole,
+  tracks = [],
+}: {
+  courseId: string;
+  hole: number;
+  tracks?: Track[];
+}) {
   const [state, setState] = useState<State>({ kind: "loading" });
 
   useEffect(() => {
@@ -74,6 +85,16 @@ export function HoleMap({ courseId, hole }: { courseId: string; hole: number }) 
       rings(f).flatMap((r) => r.map(([lng, lat]) => project(lng, lat))),
     ),
   ];
+  // Shots can stray well off the hole, so only let them widen the frame a little.
+  const reach = Math.hypot(...pt(h.green.center)) * 0.35 + 40;
+  const shotPts = tracks.flatMap((t) => t.flatMap((sh) => [project(sh.s[1], sh.s[0]), project(sh.e[1], sh.e[0])]));
+  const [bx0, bx1, by0, by1] = [
+    Math.min(...framed.map((p) => p[0])) - reach,
+    Math.max(...framed.map((p) => p[0])) + reach,
+    Math.min(...framed.map((p) => p[1])) - reach,
+    Math.max(...framed.map((p) => p[1])) + reach,
+  ];
+  framed.push(...shotPts.filter(([x, y]) => x >= bx0 && x <= bx1 && y >= by0 && y <= by1));
   const xs = framed.map((p) => p[0]);
   const ys = framed.map((p) => p[1]);
   const pad = 22;
@@ -109,6 +130,21 @@ export function HoleMap({ courseId, hole }: { courseId: string; hole: number }) 
           strokeDasharray={`${unit * 1.6} ${unit * 1.6}`}
         />
         <circle cx={tx} cy={ty} r={unit * 1.3} className="m-teedot" strokeWidth={unit * 0.4} />
+        {tracks.map((t, ti) => (
+          <g key={`s${ti}`}>
+            {t.map((sh, i) => {
+              const [x1, y1] = project(sh.s[1], sh.s[0]);
+              const [x2, y2] = project(sh.e[1], sh.e[0]);
+              return (
+                <g key={i}>
+                  <line x1={x1} y1={y1} x2={x2} y2={y2} className="m-shot-case" strokeWidth={unit * (sh.putt ? 0.5 : 0.95)} />
+                  <line x1={x1} y1={y1} x2={x2} y2={y2} className="m-shot" strokeWidth={unit * (sh.putt ? 0.22 : 0.45)} />
+                  {!sh.putt && <circle cx={x2} cy={y2} r={unit * 0.85} className="m-shot-dot" strokeWidth={unit * 0.3} />}
+                </g>
+              );
+            })}
+          </g>
+        ))}
         <g transform={`translate(${fx} ${fy})`}>
           <circle r={unit * 0.7} className="m-cup" />
           <path d={`M0 0V${-unit * 6}`} className="m-pin" strokeWidth={unit * 0.45} />
@@ -119,6 +155,7 @@ export function HoleMap({ courseId, hole }: { courseId: string; hole: number }) 
         {nothingMapped
           ? "Only the tee-to-green line is mapped for this hole. "
           : "Playing up the page. "}
+        {tracks.length > 0 && "White lines are your Arccos shots. "}
         © OpenStreetMap contributors
       </figcaption>
     </figure>

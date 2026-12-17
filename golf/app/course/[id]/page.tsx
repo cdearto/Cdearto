@@ -2,7 +2,9 @@
 
 import Link from "next/link";
 import { use, useEffect, useMemo, useState } from "react";
-import { HoleMap, useHoleFacts } from "@/components/HoleMap";
+import { HoleMap, type Track, useHoleFacts } from "@/components/HoleMap";
+import { type ARound, loadRounds, roundStats } from "@/lib/arccos";
+import { getMatches, matchKey } from "@/lib/match";
 import { Scorecard } from "@/components/Scorecard";
 import {
   type Course,
@@ -57,6 +59,26 @@ export default function CoursePage({ params }: { params: Promise<{ id: string }>
   const [indexText, setIndexText] = useState("");
   const [scores, setScores] = useState<Record<number, number>>({});
   const [selected, setSelected] = useState<number | null>(null);
+  const [myRounds, setMyRounds] = useState<ARound[]>([]);
+  const [shown, setShown] = useState<number | "all" | null>(null);
+
+  // Imported Arccos rounds that were matched to this course.
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all([loadRounds(), getMatches()]).then(
+      ([rounds, matches]) => {
+        if (cancelled) return;
+        const here = rounds.filter((r) => matches[matchKey(r)] === id);
+        setMyRounds(here);
+        const asked = Number(new URLSearchParams(window.location.search).get("round"));
+        setShown(here.some((r) => r.id === asked) ? asked : here.length ? "all" : null);
+      },
+      () => undefined,
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [id]);
 
   // Course header. Designers and the golfer score are extras: a miss is fine.
   useEffect(() => {
@@ -122,6 +144,24 @@ export default function CoursePage({ params }: { params: Promise<{ id: string }>
       return next;
     });
   }
+
+  function copyRound(r: ARound) {
+    if (!tee || !card) return;
+    const next: Record<number, number> = {};
+    for (const h of r.holes) {
+      if (card.holes.some((c) => c.number === h.n) && h.score >= 1 && h.score <= 20) next[h.n] = h.score;
+    }
+    setScores(next);
+    save(`yardage:round:${id}:${teeKey(tee)}`, next);
+  }
+
+  const tracks: Track[] =
+    selected == null || shown == null
+      ? []
+      : myRounds
+          .filter((r) => shown === "all" || r.id === shown)
+          .flatMap((r) => r.holes.filter((h) => h.n === selected))
+          .map((h) => h.shots.map((s, i) => ({ s: s.s, e: s.e, putt: i >= h.shots.length - h.putts })));
 
   function clearRound() {
     if (!tee) return;
@@ -315,6 +355,76 @@ export default function CoursePage({ params }: { params: Promise<{ id: string }>
         </section>
       )}
 
+      {myRounds.length > 0 && (
+        <section className="panel" aria-labelledby="arccos-title">
+          <div className="panel-head">
+            <h2 id="arccos-title">Your Arccos rounds here</h2>
+            {course.holeGeometryAvailable && (
+              <label className="field">
+                <span>Shots on hole maps</span>
+                <select
+                  value={String(shown ?? "none")}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setShown(v === "none" ? null : v === "all" ? "all" : Number(v));
+                  }}
+                >
+                  <option value="all">All rounds</option>
+                  {myRounds.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {new Date(r.date).toLocaleDateString()}
+                    </option>
+                  ))}
+                  <option value="none">Hide shots</option>
+                </select>
+              </label>
+            )}
+          </div>
+          <div className="table-scroll">
+            <table className="data">
+              <thead>
+                <tr>
+                  <th scope="col">Date</th>
+                  <th scope="col" className="num">Score</th>
+                  <th scope="col" className="num">Putts</th>
+                  <th scope="col" className="num">Greens</th>
+                  <th scope="col" className="num">Fairways</th>
+                  <th scope="col"><span className="sr-only">Actions</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                {myRounds.map((r) => {
+                  const st = roundStats(r);
+                  return (
+                    <tr key={r.id}>
+                      <th scope="row" className="nowrap">
+                        {new Date(r.date).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" })}
+                      </th>
+                      <td className="num strong">
+                        {st.score}
+                        {st.holes !== 18 && <span className="muted"> · {st.holes} holes</span>}
+                      </td>
+                      <td className="num">{st.putts}</td>
+                      <td className="num">{st.gir}/{st.holes}</td>
+                      <td className="num">{st.fwChances ? `${st.fwHit}/${st.fwChances}` : "—"}</td>
+                      <td className="num">
+                        <button type="button" className="btn btn-small" disabled={!card} onClick={() => copyRound(r)}>
+                          Put on scorecard
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <p className="muted small">
+            Putting a round on the scorecard replaces the scores above, so you can see its net
+            and Stableford totals on the tees you pick.
+          </p>
+        </section>
+      )}
+
       {course.holeGeometryAvailable ? (
         <section className="panel" aria-labelledby="holes-title">
           <div className="panel-head">
@@ -342,6 +452,7 @@ export default function CoursePage({ params }: { params: Promise<{ id: string }>
               card={card}
               strokes={strokes}
               teeName={tee?.name ?? null}
+              tracks={tracks}
             />
           )}
         </section>
@@ -358,7 +469,9 @@ function HoleDetail({
   card,
   strokes,
   teeName,
+  tracks,
 }: {
+  tracks: Track[];
   courseId: string;
   hole: number;
   card: Card | null;
@@ -370,7 +483,7 @@ function HoleDetail({
   const s = strokes?.[hole];
   return (
     <div className="hole-detail">
-      <HoleMap courseId={courseId} hole={hole} />
+      <HoleMap courseId={courseId} hole={hole} tracks={tracks} />
       <div>
         <h3>
           Hole {hole}

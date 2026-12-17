@@ -266,3 +266,74 @@ input::placeholder { color: var(--muted); opacity: 0.8; }
 @media (prefers-reduced-motion: no-preference) {
   .btn, .chip, .course-row, .hole-btn { transition: background-color 0.12s, border-color 0.12s; }
 }
+
+/* Header nav */
+.site-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.site-header nav { display: flex; gap: 4px; }
+.site-header nav a {
+  color: var(--ink); text-decoration: none; font-weight: 600; font-size: 0.95rem;
+  padding: 10px 12px; border-radius: var(--radius);
+}
+.site-header nav a:hover { background: var(--green-soft); }
+
+/* Stats */
+.small { font-size: 0.85rem; }
+.nowrap { white-space: nowrap; }
+.btn-small { min-height: 36px; padding: 0 12px; font-size: 0.85rem; }
+.btn-quiet { border-color: transparent; background: transparent; color: var(--muted); }
+.chip[aria-pressed="true"] { background: var(--green); border-color: var(--green); color: var(--green-ink); }
+.range { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.drop {
+  border: 1.5px dashed var(--line-strong); border-radius: var(--radius); padding: 20px;
+  display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center;
+}
+.drop-over { border-color: var(--green); background: var(--green-soft); }
+.drop-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+.howto summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
+.howto ol { margin: 8px 0; padding-left: 1.3em; display: grid; gap: 6px; }
+code { font: 0.9em ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--green-soft); padding: 1px 5px; border-radius: 4px; }
+
+.tiles { margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+.tile {
+  background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px;
+  display: flex; flex-direction: column;
+}
+.tile dt { font-size: 0.72rem; letter-spacing: 0.07em; text-transform: uppercase; color: var(--muted); }
+.tile dd { margin: 2px 0 0; font: 600 2rem var(--serif); font-variant-numeric: tabular-nums; line-height: 1.15; }
+
+/* Strokes gained: diverging bars around a zero line */
+.sg { display: grid; gap: 10px; }
+.sg-row { display: grid; grid-template-columns: 7rem minmax(0, 1fr) 3.5rem; align-items: center; gap: 12px; }
+.sg-label { font-weight: 600; font-size: 0.95rem; }
+.sg-value { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
+.sg-track {
+  position: relative; height: 16px;
+  background: linear-gradient(var(--line-strong), var(--line-strong)) center / 1px 100% no-repeat;
+}
+.sg-bar { position: absolute; top: 2px; bottom: 2px; min-width: 2px; }
+.sg-pos { background: var(--sg-pos); border-radius: 0 4px 4px 0; }
+.sg-neg { background: var(--sg-neg); border-radius: 4px 0 0 4px; }
+:root { --sg-pos: #1f7a5c; --sg-neg: #c2622d; --m-shot: #ffffff; --m-shot-case: #17231d; }
+@media (prefers-color-scheme: dark) { :root { --sg-pos: #4fb38d; --sg-neg: #e08a4f; } }
+
+.table-scroll { overflow-x: auto; }
+.data { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.data th, .data td { padding: 10px 12px 10px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: middle; }
+.data thead th { font: 600 0.72rem var(--sans); letter-spacing: 0.07em; text-transform: uppercase; color: var(--muted); white-space: nowrap; }
+.data tbody th { font-weight: 600; }
+.data .num { text-align: right; white-space: nowrap; }
+.data tr > *:last-child { padding-right: 0; }
+.data tbody tr:last-child > * { border-bottom: 0; }
+.strong { font-weight: 700; }
+.club-name { min-height: 36px; width: 11rem; max-width: 100%; background: transparent; border-color: transparent; padding: 0 8px; margin-left: -8px; font-weight: 600; }
+.club-name::placeholder { color: var(--ink); opacity: 1; }
+.club-name:hover, .club-name:focus { border-color: var(--line-strong); background: var(--paper); }
+
+/* Arccos shots on the hole map */
+.m-shot-case { stroke: var(--m-shot-case); stroke-linecap: round; opacity: 0.75; }
+.m-shot { stroke: var(--m-shot); stroke-linecap: round; }
+.m-shot-dot { fill: var(--m-shot); stroke: var(--m-shot-case); }
+
+/* Keep visually-hidden labels inside their scroll container. */
+.table-scroll, .card-scroll { position: relative; }
